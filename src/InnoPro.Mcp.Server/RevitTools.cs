@@ -127,6 +127,12 @@ public sealed class RevitTools(RevitBridgeClient bridge)
                 case CommandCatalog.RunTool:
                     var target = Arg(arguments, "name") ?? throw new RevitBridgeException("Thiếu 'name'.");
                     var args = arguments != null && arguments.TryGetValue("arguments", out var a) ? a : (JsonElement?)null;
+                    // Client gửi "arguments" dạng chuỗi JSON thay vì object thì lệnh nhận rỗng, im lặng làm sai (29/10: open_document bỏ qua path).
+                    if (args is { ValueKind: JsonValueKind.String } s && s.GetString() is { } text && text.TrimStart().StartsWith('{'))
+                    {
+                        try { args = JsonDocument.Parse(text).RootElement.Clone(); }
+                        catch (JsonException) { throw new RevitBridgeException("'arguments' là chuỗi nhưng không phải JSON hợp lệ; truyền object."); }
+                    }
                     return Json(await Invoke(target, args, token));
                 default:
                     return Json(await Invoke(name, JsonSerializer.SerializeToElement(arguments ?? new Dictionary<string, JsonElement>()), token));
