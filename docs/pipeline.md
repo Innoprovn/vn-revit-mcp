@@ -107,6 +107,14 @@ Bước mã tạm dùng file, không nhét mã dài vào JSON (tránh giới h�
 | `on_fail` | Lần lượt từ trên xuống. Dùng nhánh đầu tiên mà `when` (regex, không phân biệt hoa thường) khớp thông điệp lỗi hoặc kiểm không đạt, và còn lượt (`retry`, mặc định 1). `action`: `retry` (mặc định, kèm `args` ghi đè / `command` thay / `wait_s`), `skip`, `stop`. Nhánh bắt mọi lỗi `.*` để cuối |
 | `accept` | Nghiệm thu sau bước cuối: mỗi mục là một `check`. Không đạt → `KẾT QUẢ: CHƯA ĐẠT` |
 
+## Revit bận hay đang mở hộp thoại
+
+Khi lệnh hết giờ, server báo rõ một trong hai:
+- `Revit đang bận, không phản hồi kịp (không thấy hộp thoại nào)` → nhánh `{"when": "đang bận", "wait_s": 20, "retry": 2}` an toàn.
+- `Revit đang mở hộp thoại: '<tiêu đề>'` → **không thử lại bước ghi**: mỗi lần thử sinh thêm một hộp thoại. Bộ chạy chỉ dùng
+  nhánh có chữ "hộp thoại" trong `when` (vd `{"when": "hộp thoại.*Duplicate", "action": "stop", "note": "..."}`); nhánh chung
+  và nhánh bắt mọi lỗi `.*` không áp dụng, nên mặc định là dừng và trả gói lỗi.
+
 ## Quy tắc viết pipeline
 
 - Mỗi bước một lệnh **chạy lại được** (idempotent): chạy hai lần ra cùng kết quả, không nhân đôi phần tử, không xoá phần người dùng sửa tay.

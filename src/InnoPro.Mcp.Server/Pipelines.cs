@@ -266,8 +266,11 @@ public static partial class Pipelines
                     break;
                 }
 
-                // Tìm phương án: nhánh đầu tiên khớp lỗi và còn lượt.
+                // Tìm phương án: nhánh đầu tiên khớp lỗi và còn lượt. Hộp thoại đang mở: thử lại chỉ sinh thêm hộp thoại (haivo 29/10),
+                // nên chỉ nhánh ghi rõ "hộp thoại" mới được dùng; nhánh chung / bắt-mọi-lỗi không áp dụng.
+                var dialog = error.Contains("đang mở hộp thoại", StringComparison.Ordinal);
                 var k = handlers.FindIndex(h => used[handlers.IndexOf(h)] < (h["retry"]?.GetValue<int>() ?? 1)
+                                                && (!dialog || (h["when"]?.ToString() ?? "").Contains("hộp thoại", StringComparison.OrdinalIgnoreCase))
                                                 && Regex.IsMatch(error, h["when"]?.ToString() ?? "^$", RegexOptions.IgnoreCase));
                 if (k < 0)
                 {
