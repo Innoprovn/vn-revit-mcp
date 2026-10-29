@@ -23,23 +23,49 @@ public sealed class RunCSharp : RevitCommandBase
         mode="read" (mặc định): mọi thay đổi bị hủy sau khi chạy, an toàn để khảo sát.
         mode="write": giữ thay đổi, chạy ngay không cần duyệt; 'summary' (nên có) là tên bước trong Undo của Revit.
         Revit lưu chiều dài bằng feet (1 ft = 304.8 mm).
+        Mã dài: truyền 'file' (đường dẫn .cs) thay cho 'code'; 'vars' điền các chỗ @@KHÓA@@ trong mã.
+        Mã chạy lặp lại thì nên đóng gói thành lệnh (docs/viet-lenh-moi.md) hoặc bước pipeline (docs/pipeline.md).
         """;
     public override string InputSchema => """
         {
           "type": "object",
           "properties": {
             "code": { "type": "string", "description": "Thân phương thức C#." },
+            "file": { "type": "string", "description": "Đường dẫn file .cs chứa mã (dùng thay 'code' cho mã dài, khỏi lỗi escape)." },
+            "vars": { "type": "object", "description": "Điền @@KHÓA@@ trong mã, vd {\"MA\": \"KEC\"}. Còn @@...@@ chưa điền thì báo lỗi, không chạy." },
             "mode": { "type": "string", "enum": ["read", "write"], "description": "Mặc định read." },
             "summary": { "type": "string", "description": "Mô tả ngắn việc mã làm, hiện trong Undo của Revit." }
           },
-          "required": ["code"]
+          "required": []
         }
         """;
     public override TransactionMode TransactionMode => TransactionMode.Manual;
 
+    /// <summary>Mã từ 'code' hoặc 'file', rồi điền @@KHÓA@@ từ 'vars'. Còn chỗ chưa điền thì dừng: chạy mã thiếu tham số tệ hơn báo lỗi.</summary>
+    private static string LoadCode(JsonElement arguments)
+    {
+        string code;
+        if (Args.GetStringOrDefault(arguments, "file") is { Length: > 0 } file)
+        {
+            if (!File.Exists(file)) throw new CommandException($"Không thấy file mã: {file}");
+            code = File.ReadAllText(file).TrimStart('﻿');
+        }
+        else
+            code = Args.GetStringOrDefault(arguments, "code") ?? throw new CommandException("Cần 'code' hoặc 'file'.");
+
+        if (arguments.ValueKind == JsonValueKind.Object && arguments.TryGetProperty("vars", out var vars) && vars.ValueKind == JsonValueKind.Object)
+            foreach (var v in vars.EnumerateObject())
+                code = code.Replace("@@" + v.Name + "@@", v.Value.ValueKind == JsonValueKind.String ? v.Value.GetString() : v.Value.GetRawText());
+
+        var missing = System.Text.RegularExpressions.Regex.Matches(code, "@@([A-Za-z0-9_]+)@@").Select(m => m.Groups[1].Value).Distinct().ToList();
+        if (missing.Count > 0)
+            throw new CommandException($"Mã còn chỗ chưa điền: {string.Join(", ", missing.Select(m => "@@" + m + "@@"))}. Truyền qua 'vars'.");
+        return code;
+    }
+
     public override object? Execute(RevitCommandContext context, JsonElement arguments)
     {
-        var code = Args.GetString(arguments, "code");
+        var code = LoadCode(arguments);
         var write = Args.GetStringOrDefault(arguments, "mode", "read") switch
         {
             "read" => false,

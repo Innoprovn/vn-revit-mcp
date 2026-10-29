@@ -43,6 +43,15 @@ Khi nhận nhiệm vụ:
 4. Bước nào phải dùng `run_csharp` là mã tạm. Dùng lần thứ hai thì đóng gói thành lệnh (`docs/viet-lenh-moi.md`).
    Báo cáo cuối luôn đếm số bước còn `run_csharp`.
 
+Bước mã tạm dùng file, không nhét mã dài vào JSON (tránh giới hạn độ dài và lỗi escape):
+
+```json
+{ "id": "cat_goc_dam", "command": "run_csharp",
+  "args": { "file": "{{tools}}\\cat-goc-dam.cs", "vars": { "MA": "{{ma}}" }, "mode": "write", "summary": "Cắt góc dầm" } }
+```
+
+`vars` điền các chỗ `@@KHÓA@@` trong file. Còn chỗ chưa điền thì lệnh báo lỗi, không chạy.
+
 ## Nơi đặt file
 
 - Đi kèm bản cài: `pipelines\*.json` cạnh `vn-revit-mcp.exe` (chỉ pipeline dùng chung, không có dữ liệu khách).
