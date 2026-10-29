@@ -107,6 +107,14 @@ Bước mã tạm dùng file, không nhét mã dài vào JSON (tránh giới h�
 | `on_fail` | Lần lượt từ trên xuống. Dùng nhánh đầu tiên mà `when` (regex, không phân biệt hoa thường) khớp thông điệp lỗi hoặc kiểm không đạt, và còn lượt (`retry`, mặc định 1). `action`: `retry` (mặc định, kèm `args` ghi đè / `command` thay / `wait_s`), `skip`, `stop`. Nhánh bắt mọi lỗi `.*` để cuối |
 | `accept` | Nghiệm thu sau bước cuối: mỗi mục là một `check`. Không đạt → `KẾT QUẢ: CHƯA ĐẠT` |
 
+## Bước chạy trong server (không qua Revit)
+
+Danh sách cố định, không chạy lệnh shell tùy ý:
+
+| Bước | Tham số | Việc |
+|---|---|---|
+| `local.move_revit_backups` | `root`, `archive` (mặc định `ARCHIVED`), `min_age_s` (15) | Dời `Ten.000N.rvt/.rfa/.rte/.rft` vào `root\archive`, giữ thư mục con, đổi tên theo giờ lưu `Ten_YYMMDD-HHmmss`, không xoá. Trả `{moved, mb}`. Đặt cuối pipeline có lưu model |
+
 ## Revit bận hay đang mở hộp thoại
 
 Khi lệnh hết giờ, server báo rõ một trong hai:

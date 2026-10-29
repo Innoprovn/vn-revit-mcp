@@ -241,7 +241,9 @@ public static partial class Pipelines
                 JsonNode? result = null;
                 try
                 {
-                    var raw = await invoke(command, JsonSerializer.SerializeToElement(args), timeout, token);
+                    var raw = command.StartsWith("local.", StringComparison.Ordinal)
+                        ? Local(command, args)
+                        : await invoke(command, JsonSerializer.SerializeToElement(args), timeout, token);
                     result = raw.ValueKind == JsonValueKind.Undefined ? null : JsonNode.Parse(raw.GetRawText());
                     vars[id] = result?.DeepClone();
                     Expect(step["expect"], result, vars, "kết quả");
@@ -340,6 +342,44 @@ public static partial class Pipelines
         Tiếp theo: tìm cách sửa (đổi tham số / lệnh khác / sửa mô hình), rồi run_pipeline name={e.Name} run_id={runId} from={id}.
         Sửa được thì ghi lại: pipeline_learn name={e.Name} step={id} when="<regex nhận lỗi>" + args/command/wait_s, để lần sau máy tự xử lý.
         """;
+
+    /// <summary>
+    /// Bước chạy ngay trong server, không qua Revit (danh sách cố định, không chạy lệnh shell tùy ý):
+    ///   local.move_revit_backups { root, archive = "ARCHIVED", min_age_s = 15 }: dời Ten.000N.rvt/.rfa/.rte/.rft vào root\archive
+    ///   (giữ thư mục con, tên theo giờ lưu Ten_YYMMDD-HHmmss), không xoá; trả { moved, mb }.
+    /// </summary>
+    private static JsonElement Local(string command, JsonObject args)
+    {
+        switch (command)
+        {
+            case "local.move_revit_backups":
+                var root = Path.GetFullPath(args["root"]?.ToString() ?? throw new Fail("Thiếu 'root'.")).TrimEnd('\\');
+                if (!Directory.Exists(root)) throw new Fail($"Không có thư mục {root}.");
+                var archive = Path.Combine(root, args["archive"]?.ToString() ?? "ARCHIVED");
+                var minAge = TimeSpan.FromSeconds(args["min_age_s"]?.GetValue<double>() ?? 15);
+                int moved = 0; long bytes = 0;
+                foreach (var file in Directory.EnumerateFiles(root, "*.*", SearchOption.AllDirectories))
+                {
+                    if (file.StartsWith(archive + "\\", StringComparison.OrdinalIgnoreCase)) continue;
+                    var m = BackupName().Match(Path.GetFileName(file));
+                    var info = new FileInfo(file);
+                    if (!m.Success || DateTime.Now - info.LastWriteTime < minAge) continue;
+                    var dir = Path.Combine(archive, Path.GetRelativePath(root, info.DirectoryName!));
+                    Directory.CreateDirectory(dir);
+                    var stem = $"{m.Groups[1].Value}_{info.LastWriteTime:yyMMdd-HHmmss}";
+                    var target = Path.Combine(dir, $"{stem}.{m.Groups[2].Value}");
+                    for (var k = 2; File.Exists(target); k++) target = Path.Combine(dir, $"{stem}-{k}.{m.Groups[2].Value}");
+                    try { File.Move(file, target); moved++; bytes += info.Length; }
+                    catch (IOException) { /* đang bị khoá: lượt sau */ }
+                }
+                return JsonSerializer.SerializeToElement(new { moved, mb = Math.Round(bytes / 1048576.0, 1), archive });
+            default:
+                throw new Fail($"Bước '{command}' không có. Bước local: local.move_revit_backups.");
+        }
+    }
+
+    [GeneratedRegex(@"^(.+)\.\d{4}\.(rvt|rfa|rte|rft)$", RegexOptions.IgnoreCase)]
+    private static partial Regex BackupName();
 
     /// <summary>
     /// Bước run_csharp có 'file' + 'vars': server đọc file và điền @@KHÓA@@ rồi gửi 'code' qua pipe (không vướng giới hạn tham số MCP),
