@@ -217,7 +217,11 @@ public static partial class Pipelines
 
             var command = step["command"]?.ToString() ?? throw new ArgumentException($"Bước {id} thiếu 'command'.");
             var args = Fill(step["args"]?.DeepClone() ?? new JsonObject(), vars) as JsonObject ?? new JsonObject();
-            if (command == "run_csharp") tempScripts++;
+            if (command == "run_csharp")
+            {
+                tempScripts++;
+                if (!dryRun) InlineScript(args);
+            }
             if (dryRun)
             {
                 report.AppendLine($"→ {id}: {command} {Short(args.ToJsonString(), 300)}");
@@ -333,6 +337,25 @@ public static partial class Pipelines
         Tiếp theo: tìm cách sửa (đổi tham số / lệnh khác / sửa mô hình), rồi run_pipeline name={e.Name} run_id={runId} from={id}.
         Sửa được thì ghi lại: pipeline_learn name={e.Name} step={id} when="<regex nhận lỗi>" + args/command/wait_s, để lần sau máy tự xử lý.
         """;
+
+    /// <summary>
+    /// Bước run_csharp có 'file' + 'vars': server đọc file và điền @@KHÓA@@ rồi gửi 'code' qua pipe (không vướng giới hạn tham số MCP),
+    /// nên chạy được cả với add-in cũ chưa có tham số 'file'.
+    /// </summary>
+    private static void InlineScript(JsonObject args)
+    {
+        if (args["file"]?.ToString() is not { Length: > 0 } file) return;
+        if (!File.Exists(file)) throw new ArgumentException($"Không thấy file mã: {file}");
+        var code = File.ReadAllText(file).TrimStart('﻿');
+        foreach (var (k, v) in args["vars"] as JsonObject ?? [])
+            code = code.Replace("@@" + k + "@@", Str(v));
+        var missing = Regex.Matches(code, "@@([A-Za-z0-9_]+)@@").Select(m => "@@" + m.Groups[1].Value + "@@").Distinct().ToList();
+        if (missing.Count > 0) throw new ArgumentException($"{Path.GetFileName(file)} còn chỗ chưa điền: {string.Join(", ", missing)}. Thêm vào 'vars'.");
+        args.Remove("file");
+        args.Remove("vars");
+        args["code"] = code;
+        args["summary"] ??= Path.GetFileNameWithoutExtension(file);
+    }
 
     private static async Task Check(Invoker invoke, JsonObject check, JsonObject vars, TimeSpan timeout, CancellationToken token)
     {
