@@ -58,6 +58,9 @@ public sealed class RevitTools(RevitBridgeClient bridge)
         tools.Add(new Tool { Name = Skills.ToolName, Description = Skills.Description, InputSchema = Skills.Schema });
         tools.Add(new Tool { Name = TokenMeter.ToolName, Description = TokenMeter.Description, InputSchema = TokenMeter.Schema });
         tools.Add(new Tool { Name = Knowledge.RevitApiSearch.ToolName, Description = Knowledge.RevitApiSearch.Description, InputSchema = Knowledge.RevitApiSearch.Schema });
+        tools.Add(new Tool { Name = Pipelines.FindTool, Description = Pipelines.FindDescription, InputSchema = Pipelines.FindSchema });
+        tools.Add(new Tool { Name = Pipelines.RunTool, Description = Pipelines.RunDescription, InputSchema = Pipelines.RunSchema });
+        tools.Add(new Tool { Name = Pipelines.LearnTool, Description = Pipelines.LearnDescription, InputSchema = Pipelines.LearnSchema });
 
         if (hidden.Count > 0)
         {
@@ -109,6 +112,16 @@ public sealed class RevitTools(RevitBridgeClient bridge)
                 case Knowledge.RevitApiSearch.ToolName:
                     var limit = arguments != null && arguments.TryGetValue("limit", out var l) && l.ValueKind == JsonValueKind.Number ? l.GetInt32() : 15;
                     return Text(await ApiSearch.RunAsync(Arg(arguments, "query"), Arg(arguments, "id"), Arg(arguments, "kind"), limit, token), false);
+                case Pipelines.FindTool:
+                    return Text(Pipelines.Find(Arg(arguments, "query"), Arg(arguments, "name")), false);
+                case Pipelines.RunTool:
+                    var run = Arg(arguments, "name") ?? throw new RevitBridgeException("Thiếu 'name'.");
+                    var pipelineArgs = arguments != null && arguments.TryGetValue("arguments", out var pa) && pa.ValueKind == JsonValueKind.Object
+                        ? System.Text.Json.Nodes.JsonNode.Parse(pa.GetRawText()) as System.Text.Json.Nodes.JsonObject : null;
+                    var dry = arguments != null && arguments.TryGetValue("dry_run", out var dr) && dr.ValueKind == JsonValueKind.True;
+                    return Text(await Pipelines.RunAsync(InvokeStep, run, pipelineArgs, Arg(arguments, "run_id"), Arg(arguments, "from"), dry, token), false);
+                case Pipelines.LearnTool:
+                    return Text(Pipelines.Learn(System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(arguments ?? new Dictionary<string, JsonElement>()))!.AsObject()), false);
                 case CommandCatalog.FindTool:
                     return Text(CommandCatalog.Find(await LoadCommandsAsync(token), Arg(arguments, "query"), Arg(arguments, "name")), false);
                 case CommandCatalog.RunTool:
@@ -120,6 +133,10 @@ public sealed class RevitTools(RevitBridgeClient bridge)
             }
         }
         catch (RevitBridgeException ex)
+        {
+            return Text(ex.Message, isError: true);
+        }
+        catch (ArgumentException ex)
         {
             return Text(ex.Message, isError: true);
         }
@@ -156,6 +173,10 @@ public sealed class RevitTools(RevitBridgeClient bridge)
         }
         return Text(JsonSerializer.Serialize(new { current, sessions, note = "Đổi phiên: revit_status pid=..." }, BridgeProtocol.Json), false);
     }
+
+    /// <summary>Một bước pipeline: gọi lệnh với thời hạn riêng của bước.</summary>
+    private Task<JsonElement> InvokeStep(string name, JsonElement? arguments, TimeSpan timeout, CancellationToken token) =>
+        bridge.SendAsync(BridgeProtocol.MethodInvoke, new InvokeParams(name, arguments), timeout, token);
 
     private Task<JsonElement> Invoke(string name, JsonElement? arguments, CancellationToken token) =>
         bridge.SendAsync(BridgeProtocol.MethodInvoke, new InvokeParams(name, arguments), InvokeTimeout, token);
