@@ -14,6 +14,9 @@ public static class TransactionHelper
     {
         var options = transaction.GetFailureHandlingOptions();
         options.SetFailuresPreprocessor(new SilentWarnings(newElementsAfter));
+        // Thiếu cờ này thì sau ProceedWithRollBack Revit VẪN bật hộp thoại lỗi ("Error - cannot be ignored") và đứng chờ người bấm:
+        // mọi lệnh sau báo "Revit không phản hồi kịp" (30/10/2026, link CAD rồi dời phần tử đã pin)
+        options.SetClearAfterRollback(true);
         transaction.SetFailureHandlingOptions(options);
     }
 

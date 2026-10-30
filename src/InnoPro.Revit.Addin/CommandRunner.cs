@@ -54,7 +54,15 @@ internal static class CommandRunner
         if (_runningAfter is not { } after) return;
         var accessor = e.GetFailuresAccessor();
         if (accessor.GetFailureMessages().Count == 0) return;
-        e.SetProcessingResult(TransactionHelper.Resolve(accessor, after));
+        var result = TransactionHelper.Resolve(accessor, after);
+        if (result == FailureProcessingResult.ProceedWithRollBack)
+        {
+            // lỗi phát sinh ngoài transaction của lệnh (vd bước nội bộ của Document.Link): huỷ mà không bật hộp thoại chờ người bấm
+            var options = accessor.GetFailureHandlingOptions();
+            options.SetClearAfterRollback(true);
+            accessor.SetFailureHandlingOptions(options);
+        }
+        e.SetProcessingResult(result);
     }
 
     public static object? Execute(RevitCommandContext context, IRevitCommand command, JsonElement args)
