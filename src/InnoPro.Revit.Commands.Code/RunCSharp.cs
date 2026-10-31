@@ -28,18 +28,31 @@ public sealed class RunCSharp : RevitCommandBase
         {
           "type": "object",
           "properties": {
-            "code": { "type": "string", "description": "Thân phương thức C#." },
+            "code": { "type": "string", "description": "Thân phương thức C#. Bỏ trống khi dùng file." },
+            "file": { "type": "string", "description": "Đường dẫn file .cs (thân phương thức) thay cho code: script có sẵn, không phải dán lại mã." },
+            "vars": { "type": "object", "description": "Thay chuỗi trong mã của file trước khi chạy: {\"OUTF\": \"P:/x.json\"} thay mọi chữ OUTF bằng giá trị." },
             "mode": { "type": "string", "enum": ["read", "write"], "description": "Mặc định read." },
             "summary": { "type": "string", "description": "Mô tả ngắn việc mã làm, hiện trong Undo của Revit." }
-          },
-          "required": ["code"]
+          }
         }
         """;
     public override TransactionMode TransactionMode => TransactionMode.Manual;
 
     public override object? Execute(RevitCommandContext context, JsonElement arguments)
     {
-        var code = Args.GetString(arguments, "code");
+        // file + vars (30/10/2026, BTC Hub chậm): AI phải đọc file .cs rồi dán nguyên khối mã vào mỗi lời gọi → ngữ cảnh mỗi lượt phình
+        // thêm vài nghìn token; giờ chỉ gửi đường dẫn + biến (cùng quy ước bước run_csharp trong pipeline của gói công ty)
+        var code = Args.GetStringOrDefault(arguments, "code") ?? "";
+        var file = Args.GetStringOrDefault(arguments, "file");
+        if (!string.IsNullOrWhiteSpace(file))
+        {
+            if (!System.IO.File.Exists(file)) throw new CommandException($"Không thấy file mã: {file}");
+            code = System.IO.File.ReadAllText(file);
+            if (arguments.TryGetProperty("vars", out var vars) && vars.ValueKind == JsonValueKind.Object)
+                foreach (var v in vars.EnumerateObject())
+                    code = code.Replace(v.Name, v.Value.ValueKind == JsonValueKind.String ? v.Value.GetString() : v.Value.GetRawText());
+        }
+        if (string.IsNullOrWhiteSpace(code)) throw new CommandException("Cần code hoặc file.");
         var write = Args.GetStringOrDefault(arguments, "mode", "read") switch
         {
             "read" => false,
