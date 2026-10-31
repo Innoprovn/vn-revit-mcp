@@ -38,6 +38,47 @@ public sealed class OpenDocument : RevitCommandBase
     }
 }
 
+public sealed class NewDocument : RevitCommandBase
+{
+    public override string Name => "new_document";
+    public override string Category => "Dữ liệu";
+    public override string Description =>
+        "Tạo dự án Revit mới từ template (.rte), lưu thành file .rvt ở đường dẫn chỉ định và đưa lên làm tài liệu làm việc, " +
+        "ngay trong phiên Revit đang chạy — KHÔNG mở thêm phiên Revit. Phiên phải đang có một tài liệu bất kỳ (ở màn hình Home Revit " +
+        "không nhận lệnh API): nhiều phiên thì revit_status chọn phiên có tài liệu.";
+    public override string InputSchema => """
+        {
+          "type": "object",
+          "properties": {
+            "path": { "type": "string", "description": "Đường dẫn file .rvt sẽ tạo." },
+            "template": { "type": "string", "description": "File template .rte; bỏ trống = template mặc định của Revit (theo Options)." },
+            "overwrite": { "type": "boolean", "description": "Ghi đè nếu file đã có (mặc định false)." }
+          },
+          "required": ["path"]
+        }
+        """;
+    public override TransactionMode TransactionMode => TransactionMode.None;
+
+    public override object? Execute(RevitCommandContext context, JsonElement arguments)
+    {
+        var app = context.UIApplication;
+        var path = Args.GetStringOrDefault(arguments, "path") ?? throw new CommandException("Cần path (.rvt).");
+        if (!path.EndsWith(".rvt", StringComparison.OrdinalIgnoreCase)) throw new CommandException("path phải là file .rvt.");
+        var overwrite = arguments.ValueKind == JsonValueKind.Object && arguments.TryGetProperty("overwrite", out var ow) && ow.ValueKind == JsonValueKind.True;
+        if (File.Exists(path) && !overwrite) throw new CommandException($"Đã có file {path}. Dùng open_document để mở, hoặc overwrite=true.");
+        var template = Args.GetStringOrDefault(arguments, "template");
+        if (string.IsNullOrWhiteSpace(template)) template = app.Application.DefaultProjectTemplate;
+        if (string.IsNullOrWhiteSpace(template) || !File.Exists(template)) throw new CommandException($"Không thấy template {template}.");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        // NewProjectDocument tạo tài liệu chưa có cửa sổ: lưu thành .rvt, đóng, rồi mở lại để Revit đưa lên làm tài liệu làm việc.
+        var doc = app.Application.NewProjectDocument(template);
+        doc.SaveAs(path, new SaveAsOptions { OverwriteExistingFile = overwrite });
+        doc.Close(false);
+        var ui = app.OpenAndActivateDocument(path);
+        return new { active = ui.Document.Title, path = ui.Document.PathName, template };
+    }
+}
+
 public sealed class CloseDocument : RevitCommandBase
 {
     public override string Name => "close_document";

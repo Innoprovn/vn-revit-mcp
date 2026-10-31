@@ -45,6 +45,9 @@ internal static class CommandRunner
     /// <summary>Mốc id phần tử khi lệnh InnoPro bắt đầu; null là không có lệnh nào đang chạy.</summary>
     private static long? _runningAfter;
 
+    /// <summary>Đang có lệnh InnoPro (AI/MCP) chạy — DialogGuard chỉ áp luật "chi_khi_ai" lúc này, không đụng thao tác tay của người dùng.</summary>
+    internal static bool IsRunning => _runningAfter is not null;
+
     /// <summary>
     /// Chốt chặn cuối (gắn vào ControlledApplication.FailuresProcessing): trong lúc lệnh InnoPro chạy, lỗi nào lọt qua
     /// preprocessor (vd phát sinh ở lượt xử lý thứ hai) cũng được xử lý hoặc rollback, không để Revit bật hộp thoại chặn.
@@ -69,7 +72,9 @@ internal static class CommandRunner
     {
         var outer = _runningAfter;
         // Phần tử do lệnh tạo ra có id lớn hơn mốc này: chỉ những phần tử đó mới được tự xóa khi gây lỗi.
-        _runningAfter ??= TransactionHelper.MaxElementId(context.Document);
+        // Revit ở màn hình Home (chưa mở tài liệu): open_document / new_document vẫn phải chạy được — trước đây đọc
+        // context.Document ở đây làm MỌI lệnh hỏng, AI phải tự mở thêm phiên Revit. Không có tài liệu → không tự xóa gì.
+        _runningAfter ??= context.UIApplication.ActiveUIDocument is { } ui ? TransactionHelper.MaxElementId(ui.Document) : long.MaxValue;
         try
         {
             return ExecuteInTransaction(context, command, args, _runningAfter.Value);

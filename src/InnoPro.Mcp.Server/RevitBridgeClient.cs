@@ -61,7 +61,12 @@ public sealed class RevitBridgeClient
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            throw new RevitBridgeException("Revit không phản hồi kịp (có thể đang bận hoặc mở hộp thoại).");
+            // Phân biệt "đang bận" (chờ rồi thử lại được) với "hộp thoại đang mở" (thử lại chỉ sinh thêm hộp thoại, phải có người đóng).
+            // Pipeline dựa vào chữ này để chọn on_fail (docs/pipeline.md).
+            var dialogs = int.TryParse(pipeName[BridgeProtocol.PipePrefix.Length..], out var revitPid) ? OpenDialogs(revitPid) : [];
+            throw new RevitBridgeException(dialogs.Count > 0
+                ? $"Revit đang mở hộp thoại: {string.Join(" | ", dialogs.Select(t => $"'{t}'"))}. Cần người đóng hộp thoại; không thử lại lệnh ghi."
+                : "Revit đang bận, không phản hồi kịp (không thấy hộp thoại nào). Có thể chờ rồi thử lại.");
         }
 
         var response = line == null ? null : JsonSerializer.Deserialize<BridgeResponse>(line, BridgeProtocol.Json);
@@ -97,6 +102,34 @@ public sealed class RevitBridgeClient
         }, IntPtr.Zero);
         return found;
     }
+
+    /// <summary>Tiêu đề các hộp thoại (lớp #32770, hoặc cửa sổ có chủ nằm trên) đang hiện của một phiên Revit.</summary>
+    private static List<string> OpenDialogs(int pid)
+    {
+        var titles = new List<string>();
+        EnumWindows((h, _) =>
+        {
+            if (!IsWindowVisible(h)) return true;
+            GetWindowThreadProcessId(h, out var owner);
+            if (owner != pid) return true;
+            var cls = new System.Text.StringBuilder(64);
+            GetClassName(h, cls, cls.Capacity);
+            // Hộp thoại chuẩn (#32770: TaskDialog, cảnh báo Revit) hoặc cửa sổ modal (chủ bị khoá). Bảng nổi (Properties...) không tính.
+            var ownerWindow = GetWindow(h, GwOwner);
+            if (cls.ToString() != "#32770" && (ownerWindow == IntPtr.Zero || IsWindowEnabled(ownerWindow))) return true;
+            var title = new System.Text.StringBuilder(256);
+            GetWindowText(h, title, title.Capacity);
+            titles.Add(title.Length > 0 ? title.ToString() : "(không tiêu đề)");
+            return true;
+        }, IntPtr.Zero);
+        return titles.Distinct().ToList();
+    }
+
+    private const uint GwOwner = 4;
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder name, int max);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, System.Text.StringBuilder text, int max);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hWnd, uint cmd);
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hWnd);
 
     private delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc proc, IntPtr lParam);
