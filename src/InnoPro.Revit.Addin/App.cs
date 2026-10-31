@@ -92,6 +92,7 @@ internal sealed class App
         app._activeDocument = application.ActiveUIDocument?.Document.Title;
         application.ViewActivated += app.OnViewActivated;
         application.Application.FailuresProcessing += CommandRunner.OnFailuresProcessing;
+        application.DialogBoxShowing += DialogGuard.OnShowing;      // tự trả lời hộp thoại theo bảng luật (không để AI treo)
         application.Application.DocumentOpened += app.OnDocumentOpened;
         application.Application.DocumentCreated += app.OnDocumentCreated;
         application.Application.DocumentClosed += app.OnDocumentClosed;
@@ -106,6 +107,7 @@ internal sealed class App
     {
         application.ViewActivated -= OnViewActivated;
         application.Application.FailuresProcessing -= CommandRunner.OnFailuresProcessing;
+        application.DialogBoxShowing -= DialogGuard.OnShowing;
         application.Application.DocumentOpened -= OnDocumentOpened;
         application.Application.DocumentCreated -= OnDocumentCreated;
         application.Application.DocumentClosed -= OnDocumentClosed;
