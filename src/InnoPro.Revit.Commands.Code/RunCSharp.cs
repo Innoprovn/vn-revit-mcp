@@ -32,7 +32,7 @@ public sealed class RunCSharp : RevitCommandBase
           "properties": {
             "code": { "type": "string", "description": "Thân phương thức C#." },
             "file": { "type": "string", "description": "Đường dẫn file .cs chứa mã (dùng thay 'code' cho mã dài, khỏi lỗi escape)." },
-            "vars": { "type": "object", "description": "Điền @@KHÓA@@ trong mã, vd {\"MA\": \"KEC\"}. Còn @@...@@ chưa điền thì báo lỗi, không chạy." },
+            "vars": { "type": "object", "description": "Điền @@KHÓA@@ trong mã, vd {\"MA\": \"ABC\"}. Còn @@...@@ chưa điền thì báo lỗi, không chạy." },
             "mode": { "type": "string", "enum": ["read", "write"], "description": "Mặc định read." },
             "summary": { "type": "string", "description": "Mô tả ngắn việc mã làm, hiện trong Undo của Revit." }
           },

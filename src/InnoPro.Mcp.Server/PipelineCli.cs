@@ -8,7 +8,7 @@ namespace InnoPro.Mcp.Server;
 /// <summary>
 /// "vn-revit-mcp pipeline ...": chạy pipeline từ dòng lệnh, KHÔNG cần AI (việc lặp lại chạy máy là đủ, tốn 0 token).
 ///   vn-revit-mcp.exe pipeline find [--query q] [--name n]
-///   vn-revit-mcp.exe pipeline run  --name n [--args file.json | --args '{"ma":"KEC"}'] [--run-id id] [--from buoc] [--dry-run 1] [--mock file.json]
+///   vn-revit-mcp.exe pipeline run  --name n [--args file.json | --args '{"ma":"ABC"}'] [--run-id id] [--from buoc] [--dry-run 1] [--mock file.json]
 ///   vn-revit-mcp.exe pipeline learn --json '{"name":..,"step":..,"when":..}'
 /// --mock: giả lập Revit để thử pipeline khi chưa mở Revit. File: { "tên lệnh": kết quả | {"error":"..."} | [lần 1, lần 2, ...] }.
 /// Mã thoát: 0 đạt, 2 chưa đạt nghiệm thu, 3 dừng giữa chừng.

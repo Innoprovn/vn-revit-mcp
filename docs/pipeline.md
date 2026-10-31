@@ -25,7 +25,7 @@ Thứ tự ưu tiên khi thiết kế:
 | `run_pipeline` | `name`, `arguments`; `dry_run` xem kế hoạch; `run_id` + `from` chạy tiếp từ bước hỏng |
 | `pipeline_learn` | Ghi một nhánh `on_fail` cho một bước sau khi đã sửa được |
 
-Dòng lệnh (không cần AI, dùng cho việc lặp lại, máy chạy đêm, BTC Agent):
+Dòng lệnh (không cần AI, dùng cho việc lặp lại, máy chạy đêm, trình lập lịch):
 
 ```
 vn-revit-mcp pipeline find --query "dựng lại kết cấu"
@@ -92,7 +92,7 @@ Bước mã tạm dùng file, không nhét mã dài vào JSON (tránh giới h�
     }
   ],
   "accept": [
-    { "name": "0 lỗi liên kết", "command": "btc_qa_structure", "expect": [ { "path": "loi_lien_ket", "op": "<=", "value": 0 } ] },
+    { "name": "0 lỗi liên kết", "command": "kiem_lien_ket", "expect": [ { "path": "loi_lien_ket", "op": "<=", "value": 0 } ] },
     { "name": "giữ phần sửa tay", "path": "$dam.kept_manual", "op": ">=", "value": 0 }
   ]
 }
