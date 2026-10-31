@@ -190,7 +190,8 @@ function Get-ShortPath([string]$Path) { $Path.Replace($env:LOCALAPPDATA, "%LOCAL
         if (-not $NoTrust) {
             foreach ($year in $years) {
                 $key = "HKCU:\Software\Autodesk\Revit\Autodesk Revit $year\CodeSigning"
-                New-Item -Path $key -Force -ErrorAction SilentlyContinue | Out-Null
+                # KHÔNG New-Item -Force trên khoá đã có: với registry lệnh đó XOÁ khoá rồi tạo lại → mất "Always Load" của mọi add-in khác (31/10/2026)
+                if (-not (Test-Path $key)) { New-Item -Path $key -Force -ErrorAction SilentlyContinue | Out-Null }
                 New-ItemProperty -Path $key -Name "2c094443-bae5-4dad-83df-1df8dddf5c68" -Value 1 -PropertyType DWord -Force | Out-Null
             }
             Write-Host "Lần đầu mở Revit, nếu Revit hỏi về add-in chưa ký số (Unsigned Add-In), chọn Always Load."
