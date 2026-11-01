@@ -59,7 +59,7 @@ public static class PipelineCli
     {
         var bridge = new RevitBridgeClient();
         return (command, arguments, timeout, token) =>
-            bridge.SendAsync(BridgeProtocol.MethodInvoke, new InvokeParams(command, arguments), timeout, token);
+            bridge.SendAsync(BridgeProtocol.MethodInvoke, new InvokeParams(command, arguments, timeout.TotalSeconds), timeout, token);
     }
 
     private static Pipelines.Invoker Mock(string file)

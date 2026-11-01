@@ -33,7 +33,9 @@ public sealed record BridgeRequest(string Id, string Method, JsonElement? Params
 
 public sealed record BridgeResponse(string Id, bool Ok, JsonElement? Result = null, string? Error = null);
 
-public sealed record InvokeParams(string Name, JsonElement? Arguments = null);
+/// <summary>TimeoutS: thời gian chờ phía add-in (giây). Bỏ trống = mặc định 2 phút; bước pipeline truyền timeout_s của nó
+/// (bước dựng hàng nghìn phần tử chạy quá 2 phút → add-in báo "không phản hồi kịp" dù Revit vẫn đang làm, KTX 01/11/2026).</summary>
+public sealed record InvokeParams(string Name, JsonElement? Arguments = null, double? TimeoutS = null);
 
 public sealed record CommandDescriptor(
     string Name,

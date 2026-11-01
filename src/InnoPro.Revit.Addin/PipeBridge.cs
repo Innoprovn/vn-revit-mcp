@@ -133,7 +133,7 @@ internal sealed class PipeBridge
             return Fail(request.Id, "Revit chưa mở dự án nào. Hãy mở hoặc tạo một dự án trong Revit rồi thử lại.");
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(InvokeTimeout);
+        timeout.CancelAfter(invoke.TimeoutS is > 0 ? TimeSpan.FromSeconds(Math.Max(invoke.TimeoutS.Value, InvokeTimeout.TotalSeconds)) : InvokeTimeout);
 
         Log.Info($"Chạy lệnh {invoke.Name}");
         var work = _dispatcher.InvokeAsync(app => CommandRunner.RunForBridge(app, loaded, invoke.Arguments, timeout.Token), timeout.Token);

@@ -182,7 +182,7 @@ public sealed class RevitTools(RevitBridgeClient bridge)
 
     /// <summary>Một bước pipeline: gọi lệnh với thời hạn riêng của bước.</summary>
     private Task<JsonElement> InvokeStep(string name, JsonElement? arguments, TimeSpan timeout, CancellationToken token) =>
-        bridge.SendAsync(BridgeProtocol.MethodInvoke, new InvokeParams(name, arguments), timeout, token);
+        bridge.SendAsync(BridgeProtocol.MethodInvoke, new InvokeParams(name, arguments, timeout.TotalSeconds), timeout, token);
 
     private Task<JsonElement> Invoke(string name, JsonElement? arguments, CancellationToken token) =>
         bridge.SendAsync(BridgeProtocol.MethodInvoke, new InvokeParams(name, arguments), InvokeTimeout, token);
