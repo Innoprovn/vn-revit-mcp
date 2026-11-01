@@ -7,12 +7,12 @@
                        "url":  "https://github.com/Innoprovn/vn-revit-mcp",
                        "source":  "github"
                    },
-    "version":  "0.9.0",
+    "version":  "0.9.1",
     "packages":  [
                      {
                          "registryType":  "mcpb",
-                         "identifier":  "https://github.com/Innoprovn/vn-revit-mcp/releases/download/v0.9.0/vn-revit-mcp-0.9.0.mcpb",
-                         "fileSha256":  "c9c33b236dc9f125560492bb685e919e49a4a76975b7118d39d7f5774be9a304",
+                         "identifier":  "https://github.com/Innoprovn/vn-revit-mcp/releases/download/v0.9.1/vn-revit-mcp-0.9.1.mcpb",
+                         "fileSha256":  "47de00fb22094482825ec5a293656b9a99171ba2a6cf41e713cef7973d95b580",
                          "transport":  {
                                            "type":  "stdio"
                                        }
