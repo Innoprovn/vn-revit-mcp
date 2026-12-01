@@ -12,8 +12,8 @@ internal sealed class AnthropicProvider(string apiKey, string model) : IChatProv
 
     public void Reset() => _messages.Clear();
 
-    public async Task<TurnResult> SendAsync(string? userText, IReadOnlyList<ToolResult>? toolResults, IReadOnlyList<ToolDef> tools,
-        string system, CancellationToken token)
+    public async Task<TurnResult> SendAsync(string? userText, IReadOnlyList<ChatImage>? images, IReadOnlyList<ToolResult>? toolResults,
+        IReadOnlyList<ToolDef> tools, string system, CancellationToken token)
     {
         if (toolResults is { Count: > 0 })
         {
@@ -22,6 +22,13 @@ internal sealed class AnthropicProvider(string apiKey, string model) : IChatProv
                 .Select(r => (ContentBlockParam)new ToolResultBlockParam { ToolUseID = r.Id, Content = r.Content, IsError = r.IsError })
                 .ToList();
             _messages.Add(new() { Role = Role.User, Content = results });
+        }
+        else if (images is { Count: > 0 })
+        {
+            // Ảnh đặt trước chữ (khuyến nghị của API: Claude đọc ảnh rồi mới đọc câu hỏi).
+            List<ContentBlockParam> blocks = images.Select(i => (ContentBlockParam)Image(i)).ToList();
+            if (!string.IsNullOrWhiteSpace(userText)) blocks.Add(new TextBlockParam { Text = userText });
+            _messages.Add(new() { Role = Role.User, Content = blocks });
         }
         else
         {
@@ -90,6 +97,18 @@ internal sealed class AnthropicProvider(string apiKey, string model) : IChatProv
         var page = await _client.Models.List();
         return page.Items.Select(m => m.ID).ToList();
     }
+
+    /// <summary>Khối ảnh base64, dựng từ JSON đúng định dạng API (type=image, source.type=base64).</summary>
+    private static ImageBlockParam Image(ChatImage image) => ImageBlockParam.FromRawUnchecked(new Dictionary<string, JsonElement>
+    {
+        ["type"] = JsonSerializer.SerializeToElement("image"),
+        ["source"] = JsonSerializer.SerializeToElement(new Dictionary<string, string>
+        {
+            ["type"] = "base64",
+            ["media_type"] = image.MediaType,
+            ["data"] = image.Base64,
+        }),
+    });
 
     private static InputSchema Schema(JsonElement schema)
     {

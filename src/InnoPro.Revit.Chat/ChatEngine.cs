@@ -42,11 +42,11 @@ internal sealed class ChatEngine(IRevitHost host)
     }
 
     /// <summary>onEvent(kind, text): kind là "assistant", "tool", "tool_error".</summary>
-    public async Task RunAsync(string userText, Action<string, string> onEvent, CancellationToken token)
+    public async Task RunAsync(string userText, IReadOnlyList<ChatImage> images, Action<string, string> onEvent, CancellationToken token)
     {
         try
         {
-            await RunTurnAsync(userText, onEvent, token);
+            await RunTurnAsync(userText, images, onEvent, token);
         }
         catch (ChatException ex) when (IsContextOverflow(ex.Message))
         {
@@ -61,7 +61,7 @@ internal sealed class ChatEngine(IRevitHost host)
         && (message.Contains("exceed", StringComparison.OrdinalIgnoreCase) || message.Contains("length", StringComparison.OrdinalIgnoreCase)
             || message.Contains("too long", StringComparison.OrdinalIgnoreCase) || message.Contains("maximum", StringComparison.OrdinalIgnoreCase));
 
-    private async Task RunTurnAsync(string userText, Action<string, string> onEvent, CancellationToken token)
+    private async Task RunTurnAsync(string userText, IReadOnlyList<ChatImage> images, Action<string, string> onEvent, CancellationToken token)
     {
         var provider = _provider ?? throw new ChatException("Chưa chọn nhà cung cấp AI.");
         var commands = host.ListCommandsJson();
@@ -70,7 +70,7 @@ internal sealed class ChatEngine(IRevitHost host)
         var context = _newConversation ? $"[Revit: tài liệu đang mở là \"{host.ActiveDocument ?? "chưa mở"}\"]\n" : "";
         _newConversation = false;
 
-        var turn = await provider.SendAsync(context + userText, null, tools, SystemPrompt, token);
+        var turn = await provider.SendAsync(context + userText, images, null, tools, SystemPrompt, token);
         var failures = new Dictionary<string, int>();
         var calls = new Dictionary<string, int>();
         for (var step = 0; turn.ToolCalls.Count > 0; step++)
@@ -112,7 +112,7 @@ internal sealed class ChatEngine(IRevitHost host)
                 }
                 results.Add(result);
             }
-            turn = await provider.SendAsync(null, results, tools, SystemPrompt, token);
+            turn = await provider.SendAsync(null, null, results, tools, SystemPrompt, token);
         }
 
         onEvent("assistant", string.IsNullOrWhiteSpace(turn.Text) ? "(xong)" : turn.Text.Trim());

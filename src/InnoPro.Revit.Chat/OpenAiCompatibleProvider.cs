@@ -35,8 +35,8 @@ internal sealed class OpenAiCompatibleProvider : IChatProvider
     /// <summary>Máy chủ trên máy (Ollama, LM Studio, llama.cpp) thường chạy mô hình nhỏ, ngữ cảnh 8K–32K.</summary>
     public int MaxToolResultChars => _isLocal ? 4000 : 20000;
 
-    public async Task<TurnResult> SendAsync(string? userText, IReadOnlyList<ToolResult>? toolResults, IReadOnlyList<ToolDef> tools,
-        string system, CancellationToken token)
+    public async Task<TurnResult> SendAsync(string? userText, IReadOnlyList<ChatImage>? images, IReadOnlyList<ToolResult>? toolResults,
+        IReadOnlyList<ToolDef> tools, string system, CancellationToken token)
     {
         var added = 0;
         if (toolResults is { Count: > 0 })
@@ -46,6 +46,20 @@ internal sealed class OpenAiCompatibleProvider : IChatProvider
                 _messages.Add(new JsonObject { ["role"] = "tool", ["tool_call_id"] = r.Id, ["content"] = r.IsError ? "LỖI: " + r.Content : r.Content });
                 added++;
             }
+        }
+        else if (images is { Count: > 0 })
+        {
+            // Chat Completions: content là mảng phần chữ + image_url (data URL). Model không đọc được ảnh sẽ báo lỗi từ máy chủ.
+            var parts = new JsonArray();
+            if (!string.IsNullOrWhiteSpace(userText)) parts.Add(new JsonObject { ["type"] = "text", ["text"] = userText });
+            foreach (var image in images)
+                parts.Add(new JsonObject
+                {
+                    ["type"] = "image_url",
+                    ["image_url"] = new JsonObject { ["url"] = $"data:{image.MediaType};base64,{image.Base64}" },
+                });
+            _messages.Add(new JsonObject { ["role"] = "user", ["content"] = parts });
+            added++;
         }
         else
         {

@@ -38,6 +38,9 @@ internal sealed class ChatView : UserControl
     private readonly DockPanel _inputBar = new() { Margin = new Thickness(8) };
     private readonly TextBox _input = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 48, MaxHeight = 150, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private readonly Button _send = new() { Content = "Gửi", Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Bottom };
+    private readonly Button _attach = new() { ToolTip = "Gửi kèm ảnh: dán ảnh chụp màn hình (Ctrl+V), kéo thả hoặc chọn tệp ảnh", Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Bottom };
+    private readonly WrapPanel _attachments = new() { Margin = new Thickness(8, 0, 8, 0), Visibility = Visibility.Collapsed };
+    private readonly List<ChatImage> _pending = [];
     private readonly TextBlock _status = new() { FontSize = 11, Foreground = Theme.Muted, Margin = new Thickness(10, 0, 10, 4), TextTrimming = TextTrimming.CharacterEllipsis };
 
     private CancellationTokenSource? _running;
@@ -64,9 +67,127 @@ internal sealed class ChatView : UserControl
         {
             if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0) { e.Handled = true; Send(); }
         };
+        WireImageInput();
 
         OnProviderChanged();
     }
+
+    /// <summary>Ba cách gửi kèm ảnh: Ctrl+V trong ô nhập, kéo thả tệp ảnh vào khung, nút ảnh (dán hoặc chọn tệp).</summary>
+    private void WireImageInput()
+    {
+        // Ctrl+V: clipboard có ảnh mà không có chữ (ảnh chụp màn hình, tệp ảnh copy trong Explorer) thì dán thành ảnh đính kèm.
+        CommandManager.AddPreviewExecutedHandler(_input, (_, e) =>
+        {
+            if (e.Command != ApplicationCommands.Paste) return;
+            bool hasText;
+            try { hasText = Clipboard.ContainsText(); } catch (System.Runtime.InteropServices.COMException) { hasText = false; }
+            if (!hasText && ChatImageLoader.ClipboardHasImage() && PasteImages()) e.Handled = true;
+        });
+
+        AllowDrop = true;
+        DragEventHandler over = (_, e) =>
+        {
+            if (DroppedImageFiles(e).Count == 0) return;
+            e.Effects = DragDropEffects.Copy;
+            e.Handled = true;
+        };
+        PreviewDragOver += over;
+        PreviewDragEnter += over;
+        PreviewDrop += (_, e) =>
+        {
+            var files = DroppedImageFiles(e);
+            if (files.Count == 0) return;
+            e.Handled = true;
+            AddPending(files.Select(ChatImageLoader.FromFile).OfType<ChatImage>(), files.Count);
+        };
+
+        _attach.Content = Icons.Shape("image", 16);
+        _attach.Style = (Style)FindResource("Icon");
+        _attach.Click += (_, _) =>
+        {
+            var paste = new MenuItem { Header = "Dán ảnh từ clipboard (Ctrl+V)", IsEnabled = ChatImageLoader.ClipboardHasImage() };
+            paste.Click += (_, _) => PasteImages();
+            var pick = new MenuItem { Header = "Chọn tệp ảnh…" };
+            pick.Click += (_, _) => PickImageFiles();
+            var menu = new ContextMenu { PlacementTarget = _attach, Placement = System.Windows.Controls.Primitives.PlacementMode.Top };
+            menu.Items.Add(paste);
+            menu.Items.Add(pick);
+            menu.IsOpen = true;
+        };
+    }
+
+    private static List<string> DroppedImageFiles(DragEventArgs e) =>
+        e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] files
+            ? files.Where(ChatImageLoader.IsImageFile).ToList()
+            : [];
+
+    private bool PasteImages()
+    {
+        var images = ChatImageLoader.FromClipboard();
+        if (images.Count == 0) { _status.Text = "Clipboard không có ảnh."; return false; }
+        AddPending(images, images.Count);
+        return true;
+    }
+
+    private void PickImageFiles()
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Chọn ảnh gửi kèm",
+            Multiselect = true,
+            Filter = "Ảnh|" + string.Join(";", ChatImageLoader.Extensions.Select(x => "*" + x)),
+        };
+        if (dialog.ShowDialog() != true) return;
+        AddPending(dialog.FileNames.Select(ChatImageLoader.FromFile).OfType<ChatImage>(), dialog.FileNames.Length);
+    }
+
+    private void AddPending(IEnumerable<ChatImage> images, int requested)
+    {
+        var added = 0;
+        foreach (var image in images)
+        {
+            if (_pending.Count >= ChatImageLoader.MaxImagesPerMessage) break;
+            _pending.Add(image);
+            added++;
+        }
+        _status.Text = added < requested
+            ? (_pending.Count >= ChatImageLoader.MaxImagesPerMessage
+                ? $"Tối đa {ChatImageLoader.MaxImagesPerMessage} ảnh mỗi lần gửi."
+                : $"Có {requested - added} tệp không đọc được ảnh.")
+            : "";
+        RefreshAttachments();
+        _input.Focus();
+    }
+
+    /// <summary>Hàng ảnh chờ gửi phía trên ô nhập, mỗi ảnh có nút bỏ.</summary>
+    private void RefreshAttachments()
+    {
+        _attachments.Children.Clear();
+        foreach (var image in _pending.ToList())
+        {
+            var remove = new Button
+            {
+                Content = Icons.Shape("close", 10), ToolTip = "Bỏ ảnh này", Style = (Style)FindResource("Icon"),
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Padding = new Thickness(2),
+                Background = Theme.Surface,
+            };
+            var img = image;
+            remove.Click += (_, _) => { _pending.Remove(img); RefreshAttachments(); };
+            var cell = new Grid { Margin = new Thickness(0, 6, 6, 0) };
+            cell.Children.Add(Thumb(image, 56));
+            cell.Children.Add(remove);
+            _attachments.Children.Add(cell);
+        }
+        _attachments.Visibility = _pending.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Ảnh nhỏ có viền; rê chuột vào thì hiện ảnh lớn.</summary>
+    private static FrameworkElement Thumb(ChatImage image, int height) => new Border
+    {
+        BorderBrush = Theme.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Background = Brushes.White,
+        Child = new Image { Source = ChatImageLoader.Preview(image, height), Height = height, MaxWidth = height * 3, Stretch = Stretch.Uniform },
+        ToolTip = new Image { Source = ChatImageLoader.Preview(image, 360), MaxHeight = 360, MaxWidth = 640, Stretch = Stretch.Uniform },
+    };
 
     private ProviderPreset Preset => ProviderPresets.All[Math.Max(0, _providerBox.SelectedIndex)];
 
@@ -99,9 +220,13 @@ internal sealed class ChatView : UserControl
 
         DockPanel.SetDock(_send, Dock.Right);
         _inputBar.Children.Add(_send);
+        DockPanel.SetDock(_attach, Dock.Left);
+        _inputBar.Children.Add(_attach);
         _inputBar.Children.Add(_input);
         DockPanel.SetDock(_inputBar, Dock.Bottom);
         root.Children.Add(_inputBar);
+        DockPanel.SetDock(_attachments, Dock.Bottom);
+        root.Children.Add(_attachments);
         DockPanel.SetDock(_status, Dock.Bottom);
         root.Children.Add(_status);
 
@@ -187,6 +312,7 @@ internal sealed class ChatView : UserControl
         _desktopCard.Visibility = desktop ? Visibility.Visible : Visibility.Collapsed;
         _scroll.Visibility = desktop ? Visibility.Collapsed : Visibility.Visible;
         _inputBar.Visibility = desktop ? Visibility.Collapsed : Visibility.Visible;
+        _attachments.Visibility = !desktop && _pending.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         ApplyProvider();
     }
 
@@ -307,14 +433,17 @@ internal sealed class ChatView : UserControl
     private async void Send()
     {
         var text = _input.Text.Trim();
-        if (text.Length == 0 || _running != null) return;
+        if ((text.Length == 0 && _pending.Count == 0) || _running != null) return;
         if (!_providerReady) { ApplyProvider(); if (!_providerReady) return; }
 
+        var images = _pending.ToList();
+        _pending.Clear();
+        RefreshAttachments();
         _input.Clear();
         if (_transcript.Children.Count == 1 && _transcript.Children[0] is FrameworkElement { Tag: "welcome" }) _transcript.Children.Clear();
         if (_transcript.Children.Count == 0 && !Preset.Local)
-            AddLine($"Câu hỏi và dữ liệu lệnh được gửi tới {Preset.Name}.", Theme.Muted);
-        AddBubble(text, user: true);
+            AddLine($"Câu hỏi, ảnh gửi kèm và dữ liệu lệnh được gửi tới {Preset.Name}.", Theme.Muted);
+        AddBubble(text, user: true, images);
         _running = new CancellationTokenSource();
         SetBusy(true);
         try
@@ -328,8 +457,8 @@ internal sealed class ChatView : UserControl
                     case "tool_error": AddLine("! " + content, Theme.Danger); break;
                 }
             });
-            if (Preset.IsClaudeCode) await _claude.RunAsync(text, _modelBox.Text.Trim(), show, _running.Token);
-            else await _engine.RunAsync(text, show, _running.Token);
+            if (Preset.IsClaudeCode) await _claude.RunAsync(text, images, _modelBox.Text.Trim(), show, _running.Token);
+            else await _engine.RunAsync(text, images, show, _running.Token);
             _status.Text = "";
         }
         catch (OperationCanceledException)
@@ -341,6 +470,8 @@ internal sealed class ChatView : UserControl
         catch (Exception ex)
         {
             AddLine(ex is ChatException ? ex.Message : $"Lỗi: {ex.Message}", Theme.Danger);
+            // Gửi lỗi (mạng, model không đọc được ảnh...): trả ảnh về hàng chờ để gửi lại hoặc đổi model, không phải dán lại.
+            if (images.Count > 0 && _pending.Count == 0) { _pending.AddRange(images); RefreshAttachments(); }
         }
         finally
         {
@@ -356,8 +487,21 @@ internal sealed class ChatView : UserControl
         _status.Text = busy ? "Đang xử lý…" : _status.Text;
     }
 
-    private void AddBubble(string text, bool user)
+    private void AddBubble(string text, bool user, IReadOnlyList<ChatImage>? images = null)
     {
+        var body = new StackPanel();
+        if (images is { Count: > 0 })
+        {
+            var row = new WrapPanel();
+            foreach (var image in images) row.Children.Add(Thumb(image, 72).Also(t => t.Margin = new Thickness(0, 2, 4, 2)));
+            body.Children.Add(row);
+        }
+        if (text.Length > 0)
+            body.Children.Add(new TextBox
+            {
+                Text = text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
+                BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0),
+            });
         _transcript.Children.Add(new Border
         {
             Background = user ? UserBubble : AssistantBubble,
@@ -365,11 +509,7 @@ internal sealed class ChatView : UserControl
             Padding = new Thickness(10, 6, 10, 6),
             Margin = new Thickness(user ? 36 : 0, 4, user ? 0 : 36, 4),
             HorizontalAlignment = user ? HorizontalAlignment.Right : HorizontalAlignment.Left,
-            Child = new TextBox
-            {
-                Text = text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
-                BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0),
-            },
+            Child = body,
         });
         _scroll.ScrollToEnd();
     }

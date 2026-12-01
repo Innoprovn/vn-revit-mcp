@@ -41,7 +41,7 @@ internal sealed class ClaudeCodeRunner
     private static string ServerExe() => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "InnoPro", "vn-revit-mcp", "current", "server", "vn-revit-mcp.exe");
 
-    public async Task RunAsync(string userText, string model, Action<string, string> onEvent, CancellationToken token)
+    public async Task RunAsync(string userText, IReadOnlyList<ChatImage> images, string model, Action<string, string> onEvent, CancellationToken token)
     {
         var claude = FindClaude() ?? throw new ChatException("Chưa có Claude Code trên máy. Cài tại claude.com/claude-code, đăng nhập một lần rồi thử lại.");
         var server = ServerExe();
@@ -63,14 +63,25 @@ internal sealed class ClaudeCodeRunner
         {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = work,
             RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
-            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8, StandardInputEncoding = new UTF8Encoding(false),
         };
-        foreach (var a in new[] { "-p", userText, "--output-format", "stream-json", "--verbose", "--model", model,
-                     "--strict-mcp-config", "--mcp-config", config, "--allowedTools", "mcp__vn-revit-mcp__*", "--append-system-prompt", SystemNote })
+        // Có ảnh: câu hỏi đi qua stdin dạng stream-json (khối image base64) thay vì tham số dòng lệnh.
+        // Không ghi ảnh ra đĩa và không phải mở quyền đọc tệp cho Claude Code.
+        var withImages = images.Count > 0;
+        var args = withImages
+            ? new[] { "-p", "--input-format", "stream-json" }
+            : new[] { "-p", userText };
+        foreach (var a in args.Concat(new[] { "--output-format", "stream-json", "--verbose", "--model", model,
+                     "--strict-mcp-config", "--mcp-config", config, "--allowedTools", "mcp__vn-revit-mcp__*", "--append-system-prompt", SystemNote }))
             start.ArgumentList.Add(a);
         if (_session != null) { start.ArgumentList.Add("--resume"); start.ArgumentList.Add(_session); }
 
         using var process = Process.Start(start) ?? throw new ChatException("Không chạy được Claude Code.");
+        if (withImages)
+        {
+            await process.StandardInput.WriteLineAsync(UserMessageJson(userText, images).AsMemory(), token);
+            await process.StandardInput.FlushAsync(token);
+        }
         process.StandardInput.Close();
         using var kill = token.Register(() => { try { process.Kill(true); } catch (InvalidOperationException) { } });
         var stderr = process.StandardError.ReadToEndAsync(CancellationToken.None);
@@ -117,6 +128,16 @@ internal sealed class ClaudeCodeRunner
                 ? "Claude Code chưa đăng nhập: mở terminal, gõ claude rồi đăng nhập một lần."
                 : $"Claude Code dừng với mã {process.ExitCode}: {detail[..Math.Min(300, detail.Length)]}");
         }
+    }
+
+    /// <summary>Một tin nhắn người dùng theo định dạng stream-json của Claude Code: các ảnh rồi tới chữ.</summary>
+    internal static string UserMessageJson(string userText, IReadOnlyList<ChatImage> images)
+    {
+        var content = new List<object>();
+        foreach (var image in images)
+            content.Add(new { type = "image", source = new { type = "base64", media_type = image.MediaType, data = image.Base64 } });
+        if (!string.IsNullOrWhiteSpace(userText)) content.Add(new { type = "text", text = userText });
+        return JsonSerializer.Serialize(new { type = "user", message = new { role = "user", content } });
     }
 
     private static string ShortText(JsonElement content)
