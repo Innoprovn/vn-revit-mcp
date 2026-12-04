@@ -14,4 +14,4 @@ verified: Revit 2025/2026, 13/10/2026
 ## Bẫy
 - Hàm in là print (chữ thường), không phải Print.
 - Đổi ActiveView trong transaction bị cấm; dùng uidoc.RequestViewChange.
-- Việc lặp lại nhiều lần: viết thành lệnh .cs trong thư mục Scripts (xem prompt viet-lenh-moi) để lần sau gọi 1 lần.
+- Việc lặp lại nhiều lần: viết thành lệnh .cs trong thư mục Scripts (xem prompt viet-lenh-moi) để lần sau gọi 1 lần.- Cấu kiện cong (biên sàn, dầm, tường): dùng Arc thật (Arc.Create(p0, p1, pMid)). KHÔNG tự chia cung thành đoạn thẳng hay rải lưới điểm shape edit, trừ khi người dùng yêu cầu. Revit không cho Arc (dầm cong có độ dốc, mặt xoắn) thì hỏi người dùng. Các đoạn CurveLoop phải nối đầu-cuối đúng từng số (lệch dưới 1 mm vẫn báo "discontinuous").
