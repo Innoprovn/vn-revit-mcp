@@ -1,32 +1,29 @@
-using System.Globalization;
+using System.Diagnostics;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Events;
-using Autodesk.Revit.UI;
 
 namespace InnoPro.Revit.Addin;
 
 /// <summary>
-/// Mở chung file central bằng BẤT KỲ đường nào máy này vào được (chủ 10/12/2026, KCI: "máy nào mở được file đó trên File Explorer
-/// thì vào chung được, không vướng lỗi phải chính xác 100% đường dẫn của Revit; tự động, không cần setup").
+/// Mở chung file central khi máy chưa có quyền vào ĐÚNG đường central ghi trong file (chủ 10/12/2026, KCI: "máy nào mở được file
+/// trên File Explorer thì vào chung được"; chọn hướng 1: "tự động popup lên để người dùng setup nhanh nhất").
 ///
-/// File local ghi cứng chuỗi đường central (vd \\BIMTECH_SV_RM\public\...\X.rvt). Máy không vào được đúng chuỗi đó (tên máy không
-/// phân giải, mật khẩu chỉ lưu theo IP, ổ mạng map chữ khác...) thì Revit không mở được local, dù Explorer mở được chính file central
-/// bằng đường khác (P:\..., \\IP\...). Bộ này gắn DocumentOpening: mở một file local mà central không vào được →
-///   1. tìm đường tương đương vào được: tên máy ↔ IP (DNS), tên Tailscale, máy đã lưu mật khẩu (cmdkey), ổ mạng đã map cùng share;
-///   2. huỷ lượt mở, rồi ở lượt rảnh kế tiếp: đổi tên local cũ kèm mốc thời gian (KHÔNG ghi đè, như "Append timestamp" của Revit),
-///      tạo local mới từ đường vào được, mở local mới.
-/// Không tìm được đường nào → để Revit mở như thường (Revit tự báo lỗi). Mọi bước ghi log.
+/// Revit luôn dùng đường central do chính file central ghi bên trong (vd \\BIMTECH_SV_RM\public\...\X.rvt); tạo local qua đường khác
+/// (P:\, \\IP\) KHÔNG giúp sync (đã thử 10/12). Lỗi hay gặp: tên máy chủ phân giải đúng nhưng Windows chỉ lưu mật khẩu theo IP →
+/// vào bằng tên bị từ chối. Bộ này gắn DocumentOpening: mở file local mà đường central không vào được, NHƯNG máy vẫn vào được chính
+/// máy chủ đó bằng đường khác (IP, ổ mạng đã map, Tailscale) → tự bật hộp đăng nhập Windows (điền sẵn user đang dùng cho IP), người
+/// dùng gõ mật khẩu một lần → kết nối thử, lưu vĩnh viễn cho tên máy chủ → Revit mở tiếp như thường và sync được. Mỗi máy chỉ hỏi
+/// một lần. Không tìm được đường nào (máy chủ tắt/mất mạng) hoặc người dùng huỷ → để Revit xử lý như cũ.
 /// Tắt: biến môi trường VN_REVIT_MCP_CENTRAL_GUARD=0.
 /// </summary>
 internal static class CentralGuard
 {
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(8);
-    private static (string Local, string Central)? _pending;
-    private static string? _busy;
+    private static readonly HashSet<string> Declined = new(StringComparer.OrdinalIgnoreCase);
 
     public static bool Enabled => Environment.GetEnvironmentVariable("VN_REVIT_MCP_CENTRAL_GUARD") != "0";
 
@@ -34,53 +31,82 @@ internal static class CentralGuard
     {
         try
         {
-            if (!Enabled || !e.Cancellable) return;
+            if (!Enabled) return;
             var path = e.PathName;
             if (string.IsNullOrEmpty(path) || !path.EndsWith(".rvt", StringComparison.OrdinalIgnoreCase) || !File.Exists(path)) return;
-            if (string.Equals(path, _busy, StringComparison.OrdinalIgnoreCase)) return; // chính local vừa tạo
             BasicFileInfo info;
             try { info = BasicFileInfo.Extract(path); } catch { return; }
-            if (!info.IsWorkshared || info.IsCentral) return;
-            var central = info.CentralPath;
-            if (string.IsNullOrWhiteSpace(central) || central.StartsWith("RSN:", StringComparison.OrdinalIgnoreCase)
-                || central.StartsWith("BIM 360", StringComparison.OrdinalIgnoreCase) || central.StartsWith("Autodesk Docs", StringComparison.OrdinalIgnoreCase)) return;
-            if (Reachable(central)) return;
-            var alt = FindAccessible(central);
-            if (alt is null) { Log.Info($"Central không vào được, không tìm thấy đường tương đương: {central} (local {path})"); return; }
-            Log.Info($"Central không vào được: {central} → dùng {alt}; tạo local mới cho {path}");
-            _pending = (path, alt);
-            e.Cancel();
+            if (!info.IsWorkshared) return;
+            var central = info.IsCentral ? path : info.CentralPath;
+            if (string.IsNullOrWhiteSpace(central) || Reachable(central)) return;
+            var unc = Regex.Match(central, @"^\\\\([^\\]+)\\([^\\]+)\\");
+            if (!unc.Success) return;   // RSN/BIM 360/ổ đĩa: không xử lý
+            string host = unc.Groups[1].Value, share = unc.Groups[2].Value;
+            if (Declined.Contains(host)) return;
+            var alt = Candidates(central).Skip(1).FirstOrDefault(Reachable);
+            if (alt is null) { Log.Info($"Central không vào được, máy chủ cũng không vào được bằng đường khác: {central}"); return; }
+            if (CommandRunner.IsRunning) { Log.Info($"Central {central} cần mật khẩu theo tên máy chủ (đang chạy lệnh AI, không hỏi)."); return; }
+            Log.Info($"Central {central} không vào được bằng tên, máy vào được qua {alt} → hỏi mật khẩu cho \\\\{host}");
+            if (AskAndConnect(host, share, DefaultUser(alt), central)) Log.Info($"Đã lưu đăng nhập cho \\\\{host}; mở tiếp {path}");
+            else { Declined.Add(host); Log.Info($"Người dùng huỷ / không đăng nhập được \\\\{host}"); }
         }
-        catch (Exception ex) { Log.Error("Bộ mở central linh hoạt lỗi (để Revit mở như thường)", ex); }
+        catch (Exception ex) { Log.Error("Bộ mở central lỗi (để Revit xử lý như thường)", ex); }
     }
 
-    /// <summary>Gọi mỗi lượt rảnh (ngoài sự kiện mở): tạo local mới và mở.</summary>
-    public static void OnIdle(UIApplication app)
+    // ---------- hỏi mật khẩu, kết nối, lưu ----------
+
+    private static bool AskAndConnect(string host, string share, string user, string central)
     {
-        if (_pending is not { } job) return;
-        _pending = null;
+        var ui = new CREDUI_INFO
+        {
+            cbSize = Marshal.SizeOf<CREDUI_INFO>(),
+            hwndParent = Process.GetCurrentProcess().MainWindowHandle,
+            pszCaptionText = "InnoPro - mở file central",
+            pszMessageText = $"Máy này mở được file central nhưng chưa có quyền vào máy chủ theo tên \\\\{host} (đường Revit dùng để đồng bộ).\n" +
+                             "Nhập mật khẩu như khi vào ổ mạng chung. Chỉ cần nhập một lần, lần sau Revit tự vào.",
+        };
+        int error = 0;
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            var u = new StringBuilder(user, 514);
+            var p = new StringBuilder(256);
+            bool save = true;
+            const int flags = CREDUI_FLAGS_EXPECT_CONFIRMATION | CREDUI_FLAGS_PERSIST | CREDUI_FLAGS_EXCLUDE_CERTIFICATES;
+            int r = CredUIPromptForCredentials(ref ui, host, IntPtr.Zero, error, u, u.Capacity, p, p.Capacity, ref save,
+                flags | (error != 0 ? CREDUI_FLAGS_INCORRECT_PASSWORD : 0));
+            if (r != 0) return false;   // huỷ (1223) hoặc lỗi
+            var nr = new NETRESOURCE { dwType = 1, lpRemoteName = $@"\\{host}\{share}" };
+            int c = WNetAddConnection2(ref nr, p.ToString(), u.ToString(), 0);
+            p.Clear();
+            if (c == 0 || c == 1219 /* đã có phiên khác */)
+            {
+                CredUIConfirmCredentials(host, true);   // lưu vĩnh viễn (Credential Manager, theo tên máy chủ)
+                if (Reachable(central)) return true;
+            }
+            CredUIConfirmCredentials(host, false);
+            Log.Info($"Đăng nhập \\\\{host} lỗi {c}");
+            error = c == 0 ? 5 : c;
+            user = u.ToString();
+        }
+        return false;
+    }
+
+    /// <summary>User đang lưu cho đường vào được (vd mục Domain:target=192.168.1.9 → dqphuoc); không có thì để trống.</summary>
+    private static string DefaultUser(string alt)
+    {
         try
         {
-            var local = job.Local;
-            var stamp = DateTime.Now.ToString("ddMMMyyyy_HHmmss", CultureInfo.InvariantCulture);
-            var dir = Path.GetDirectoryName(local)!;
-            var name = Path.GetFileNameWithoutExtension(local);
-            var oldFile = Path.Combine(dir, $"{name}_{stamp}.rvt");
-            File.Move(local, oldFile);
-            var backup = Path.Combine(dir, name + "_backup");
-            if (Directory.Exists(backup)) Directory.Move(backup, Path.Combine(dir, $"{name}_{stamp}_backup"));
-            Log.Info($"Đã giữ local cũ: {oldFile}");
-            WorksharingUtils.CreateNewLocal(ModelPathUtils.ConvertUserVisiblePathToModelPath(job.Central), ModelPathUtils.ConvertUserVisiblePathToModelPath(local));
-            Log.Info($"Đã tạo local mới {local} từ {job.Central}");
-            _busy = local;
-            try { app.OpenAndActivateDocument(local); }
-            finally { _busy = null; }
+            var host = Regex.Match(alt, @"^\\\\([^\\]+)\\").Groups[1].Value;
+            if (host.Length == 0)
+            {
+                var letter = alt[..2];
+                var remote = MappedDrives().FirstOrDefault(d => d.Letter.Equals(letter, StringComparison.OrdinalIgnoreCase)).Remote;
+                host = remote is null ? "" : Regex.Match(remote, @"^\\\\([^\\]+)\\").Groups[1].Value;
+            }
+            var m = Regex.Match(CmdkeyList(), @"Domain:target=" + Regex.Escape(host) + @"\s[\s\S]{0,200}?User:\s*(\S+)", RegexOptions.IgnoreCase);
+            return m.Success ? m.Groups[1].Value : "";
         }
-        catch (Exception ex)
-        {
-            Log.Error($"Không tạo/mở được local mới cho {job.Local}", ex);
-            try { TaskDialog.Show("InnoPro", $"Không tự mở được central qua đường {job.Central}.\n{ex.Message}\nLocal cũ vẫn được giữ (đổi tên kèm mốc thời gian)."); } catch { }
-        }
+        catch { return ""; }
     }
 
     // ---------- dò đường ----------
@@ -95,66 +121,47 @@ internal static class CentralGuard
         catch { return false; }
     }
 
-    /// <summary>Các đường tương đương của cùng file central, thử lần lượt, trả về đường đầu tiên vào được.</summary>
-    internal static string? FindAccessible(string central) =>
-        Candidates(central).Skip(1).FirstOrDefault(Reachable);
-
+    /// <summary>Các đường tương đương của cùng file central (đường gốc đứng đầu).</summary>
     internal static IEnumerable<string> Candidates(string central)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         IEnumerable<string> All()
         {
             yield return central;
-            var maps = MappedDrives();
             var unc = Regex.Match(central, @"^\\\\([^\\]+)\\([^\\]+)\\(.*)$");
-            if (unc.Success)
+            if (!unc.Success) yield break;
+            string host = unc.Groups[1].Value, share = unc.Groups[2].Value, tail = unc.Groups[3].Value;
+            foreach (var (letter, remote) in MappedDrives())
             {
-                string host = unc.Groups[1].Value, share = unc.Groups[2].Value, tail = unc.Groups[3].Value;
-                // ổ mạng đã map cùng share (đúng cách Explorer của người dùng đang vào)
-                foreach (var (letter, remote) in maps)
-                {
-                    var m = Regex.Match(remote, @"^\\\\([^\\]+)\\([^\\]+)\\?(.*)$");
-                    if (!m.Success || !m.Groups[2].Value.Equals(share, StringComparison.OrdinalIgnoreCase)) continue;
-                    var root = m.Groups[3].Value.TrimEnd('\\');
-                    if (root.Length == 0) yield return $@"{letter}\{tail}";
-                    else if (tail.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase)) yield return $@"{letter}\{tail[(root.Length + 1)..]}";
-                    yield return $@"\\{m.Groups[1].Value}\{share}\{tail}";
-                }
-                foreach (var h in Hosts(host)) yield return $@"\\{h}\{share}\{tail}";
+                var m = Regex.Match(remote, @"^\\\\([^\\]+)\\([^\\]+)\\?(.*)$");
+                if (!m.Success || !m.Groups[2].Value.Equals(share, StringComparison.OrdinalIgnoreCase)) continue;
+                var root = m.Groups[3].Value.TrimEnd('\\');
+                if (root.Length == 0) yield return $@"{letter}\{tail}";
+                else if (tail.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase)) yield return $@"{letter}\{tail[(root.Length + 1)..]}";
+                yield return $@"\\{m.Groups[1].Value}\{share}\{tail}";
             }
-            else
-            {
-                var d = Regex.Match(central, @"^([A-Za-z]:)\\(.*)$");
-                if (d.Success)
-                    foreach (var (letter, remote) in maps)
-                        if (letter.Equals(d.Groups[1].Value, StringComparison.OrdinalIgnoreCase)) yield return $@"{remote.TrimEnd('\\')}\{d.Groups[2].Value}";
-            }
+            var hosts = new List<string>();
+            try { hosts.AddRange(Dns.GetHostAddresses(host).Where(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork).Select(a => a.ToString())); } catch { }
+            hosts.Add(host.ToLowerInvariant().Replace('_', '-'));
+            foreach (Match m in Regex.Matches(CmdkeyList(), @"Domain:target=([\w\.\-]+)")) hosts.Add(m.Groups[1].Value);
+            foreach (var h in hosts) yield return $@"\\{h}\{share}\{tail}";
         }
         foreach (var p in All()) if (seen.Add(p)) yield return p;
     }
 
-    private static IEnumerable<string> Hosts(string host)
+    private static string? _cmdkey;
+    private static string CmdkeyList()
     {
-        var list = new List<string> { host };
-        try { list.AddRange(Dns.GetHostAddresses(host).Where(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork).Select(a => a.ToString())); } catch { }
-        list.Add(host.ToLowerInvariant().Replace('_', '-'));          // tên Tailscale / DNS chuẩn
-        list.AddRange(SavedCredentialHosts());                          // máy đã lưu mật khẩu (vd IP LAN, IP Tailscale)
-        return list.Distinct(StringComparer.OrdinalIgnoreCase);
-    }
-
-    private static List<string> SavedCredentialHosts()
-    {
-        var hosts = new List<string>();
+        if (_cmdkey != null) return _cmdkey;
         try
         {
-            var psi = new System.Diagnostics.ProcessStartInfo("cmdkey.exe", "/list") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.Default };
-            using var p = System.Diagnostics.Process.Start(psi)!;
+            var psi = new ProcessStartInfo("cmdkey.exe", "/list") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+            using var p = Process.Start(psi)!;
             var text = p.StandardOutput.ReadToEnd();
             p.WaitForExit(5000);
-            foreach (Match m in Regex.Matches(text, @"Domain:target=([\w\.\-]+)")) hosts.Add(m.Groups[1].Value);
+            return _cmdkey = text;
         }
-        catch { }
-        return hosts;
+        catch { return ""; }
     }
 
     private static List<(string Letter, string Remote)> MappedDrives()
@@ -171,6 +178,40 @@ internal static class CentralGuard
         return list;
     }
 
-    [DllImport("mpr.dll", CharSet = CharSet.Unicode)]
+    // ---------- Win32 ----------
+
+    private const int CREDUI_FLAGS_INCORRECT_PASSWORD = 0x1;
+    private const int CREDUI_FLAGS_EXCLUDE_CERTIFICATES = 0x8;
+    private const int CREDUI_FLAGS_PERSIST = 0x1000;
+    private const int CREDUI_FLAGS_EXPECT_CONFIRMATION = 0x20000;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct CREDUI_INFO
+    {
+        public int cbSize;
+        public IntPtr hwndParent;
+        public string pszMessageText;
+        public string pszCaptionText;
+        public IntPtr hbmBanner;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct NETRESOURCE
+    {
+        public int dwScope, dwType, dwDisplayType, dwUsage;
+        public string? lpLocalName, lpRemoteName, lpComment, lpProvider;
+    }
+
+    [DllImport("credui.dll", CharSet = CharSet.Unicode, EntryPoint = "CredUIPromptForCredentialsW")]
+    private static extern int CredUIPromptForCredentials(ref CREDUI_INFO info, string targetName, IntPtr reserved, int authError,
+        StringBuilder userName, int maxUserName, StringBuilder password, int maxPassword, [MarshalAs(UnmanagedType.Bool)] ref bool save, int flags);
+
+    [DllImport("credui.dll", CharSet = CharSet.Unicode, EntryPoint = "CredUIConfirmCredentialsW")]
+    private static extern int CredUIConfirmCredentials(string targetName, [MarshalAs(UnmanagedType.Bool)] bool confirm);
+
+    [DllImport("mpr.dll", CharSet = CharSet.Unicode, EntryPoint = "WNetAddConnection2W")]
+    private static extern int WNetAddConnection2(ref NETRESOURCE netResource, string password, string userName, int flags);
+
+    [DllImport("mpr.dll", CharSet = CharSet.Unicode, EntryPoint = "WNetGetConnectionW")]
     private static extern int WNetGetConnection(string localName, StringBuilder remoteName, ref int length);
 }

@@ -58,7 +58,6 @@ internal sealed class App
     internal void OnIdle(UIApplication uiApp)
     {
         if (_dispatcher.HasStale) _dispatcher.Execute(uiApp);
-        CentralGuard.OnIdle(uiApp);
     }
 
     private void OnDocumentOpened(object? sender, Autodesk.Revit.DB.Events.DocumentOpenedEventArgs e) => Interlocked.Increment(ref _openDocuments);
@@ -95,7 +94,7 @@ internal sealed class App
         application.Application.FailuresProcessing += CommandRunner.OnFailuresProcessing;
         application.DialogBoxShowing += DialogGuard.OnShowing;      // tự trả lời hộp thoại theo bảng luật (không để AI treo)
         application.Application.DocumentOpened += app.OnDocumentOpened;
-        application.Application.DocumentOpening += CentralGuard.OnOpening; // central không vào được → tự tạo local qua đường vào được
+        application.Application.DocumentOpening += CentralGuard.OnOpening; // central theo tên máy chủ chưa có quyền → tự hỏi mật khẩu một lần
         application.Application.DocumentCreated += app.OnDocumentCreated;
         application.Application.DocumentClosed += app.OnDocumentClosed;
 
