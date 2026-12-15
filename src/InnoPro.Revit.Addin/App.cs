@@ -43,6 +43,7 @@ internal sealed class App
     internal ChatHost ChatHost { get; private set; } = null!;
     internal string? ActiveDocumentTitle => _activeDocument;
     internal bool Busy => _dispatcher?.HasPending == true;
+    internal RevitDispatcher Dispatcher => _dispatcher;
 
     internal static string Version { get; } =
         typeof(App).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";

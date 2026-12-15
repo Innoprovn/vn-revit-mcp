@@ -37,6 +37,17 @@ internal static class CentralGuard
             BasicFileInfo info;
             try { info = BasicFileInfo.Extract(path); } catch { return; }
             if (!info.IsWorkshared) return;
+            // Mở CHÍNH file central qua đường khác đường ghi trong file (P: nối theo IP, \\IP\...): Revit không nhận ra là central,
+            // khoá ô Create New Local và mở như một local lạ → làm thẳng trên file central (sự cố KCI NG 14/12/2026).
+            if (info.IsCentral && !string.IsNullOrWhiteSpace(info.CentralPath) && !SamePath(path, info.CentralPath))
+            {
+                if (!Reachable(info.CentralPath)) TryCredentials(info.CentralPath);
+                if (Reachable(info.CentralPath) && SameFile(path, info.CentralPath))
+                {
+                    RedirectToLocal(sender, e, path, info.CentralPath);
+                    return;
+                }
+            }
             var central = info.IsCentral ? path : info.CentralPath;
             if (string.IsNullOrWhiteSpace(central) || Reachable(central)) return;
             var unc = Regex.Match(central, @"^\\\\([^\\]+)\\([^\\]+)\\");
@@ -51,6 +62,121 @@ internal static class CentralGuard
             else { Declined.Add(host); Log.Info($"Người dùng huỷ / không đăng nhập được \\\\{host}"); }
         }
         catch (Exception ex) { Log.Error("Bộ mở central lỗi (để Revit xử lý như thường)", ex); }
+    }
+
+    // ---------- mở central qua đường khác → tự tạo local từ đúng đường central (chủ 15/12/2026: "dù khác path vẫn phải tạo được local") ----------
+
+    /// <summary>Đường đã đổi ổ mạng về UNC, so không phân biệt hoa thường.</summary>
+    internal static bool SamePath(string a, string b) =>
+        string.Equals(ToUnc(a).TrimEnd('\\'), ToUnc(b).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+
+    internal static string ToUnc(string path)
+    {
+        try
+        {
+            if (path.Length >= 2 && path[1] == ':')
+            {
+                var sb = new StringBuilder(512);
+                int len = sb.Capacity;
+                if (WNetGetConnection(path[..2], sb, ref len) == 0) return sb.ToString().TrimEnd('\\') + path[2..];
+            }
+        }
+        catch { }
+        return path;
+    }
+
+    /// <summary>Hai đường là cùng một file: cùng cỡ và cùng giờ sửa (không đọc nội dung, file central lớn).</summary>
+    private static bool SameFile(string a, string b)
+    {
+        try
+        {
+            var t = Task.Run(() =>
+            {
+                var fa = new FileInfo(a); var fb = new FileInfo(b);
+                return fa.Exists && fb.Exists && fa.Length == fb.Length && fa.LastWriteTimeUtc == fb.LastWriteTimeUtc;
+            });
+            return t.Wait(Wait) && t.Result;
+        }
+        catch { return false; }
+    }
+
+    private static void TryCredentials(string central)
+    {
+        var unc = Regex.Match(central, @"^\\\\([^\\]+)\\([^\\]+)\\");
+        if (!unc.Success || Declined.Contains(unc.Groups[1].Value) || CommandRunner.IsRunning) return;
+        var alt = Candidates(central).Skip(1).FirstOrDefault(Reachable);
+        if (alt is null) return;
+        if (!AskAndConnect(unc.Groups[1].Value, unc.Groups[2].Value, DefaultUser(alt), central)) Declined.Add(unc.Groups[1].Value);
+    }
+
+    /// <summary>File local chuẩn của Revit: Documents\&lt;tên central&gt;_&lt;user Revit&gt;.rvt.</summary>
+    internal static string LocalPathFor(string central, string user)
+    {
+        var docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        var safeUser = string.Concat((user ?? "").Split(Path.GetInvalidFileNameChars()));
+        return Path.Combine(docs, $"{Path.GetFileNameWithoutExtension(central)}_{safeUser}.rvt");
+    }
+
+    /// <summary>Giữ local cũ như Revit làm: đổi tên kèm mốc thời gian (cả thư mục _backup), không xoá.</summary>
+    private static void KeepOldLocal(string local)
+    {
+        if (!File.Exists(local)) return;
+        var dir = Path.GetDirectoryName(local)!;
+        var stamp = DateTime.Now.ToString("ddMMMyyyy_HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+        var old = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(local)}_{stamp}.rvt");
+        File.Move(local, old);
+        var bk = Path.Combine(dir, Path.GetFileNameWithoutExtension(local) + "_backup");
+        if (Directory.Exists(bk)) Directory.Move(bk, Path.Combine(dir, Path.GetFileNameWithoutExtension(old) + "_backup"));
+        Log.Info($"Giữ local cũ: {old}");
+    }
+
+    private static void RedirectToLocal(object? sender, DocumentOpeningEventArgs e, string opened, string central)
+    {
+        var app = App.Instance;
+        if (app is null || !e.Cancellable) { Log.Info($"Mở central qua đường khác ({opened}) nhưng không chuyển được sang local (Cancellable={e.Cancellable})."); return; }
+        var user = (sender as Autodesk.Revit.ApplicationServices.Application)?.Username ?? Environment.UserName;
+        var local = LocalPathFor(central, user);
+        Log.Info($"Mở central qua đường khác: {opened} ≠ {central} → huỷ, tạo local {local} từ {central} rồi mở");
+        // Revit được mở kèm chính file này (nhấp đúp trong Explorer): huỷ mở có thể làm Revit thoát (thử 10/12) → tạo local ngay
+        // trong sự kiện (đã chạy được ở 0.9.2), báo đường local, rồi huỷ.
+        if (Environment.GetCommandLineArgs().Skip(1).Any(a => SamePath(a.Trim('"'), opened)))
+        {
+            try
+            {
+                KeepOldLocal(local);
+                WorksharingUtils.CreateNewLocal(ModelPathUtils.ConvertUserVisiblePathToModelPath(central), ModelPathUtils.ConvertUserVisiblePathToModelPath(local));
+                Log.Info($"(Revit mở kèm file) đã tạo local {local}");
+                Autodesk.Revit.UI.TaskDialog.Show("InnoPro - mở file central",
+                    $"File này là file central, mở qua đường khác với đường central:\n{opened}\n\nĐã tạo file local cho bạn:\n{local}\n\nMở file local này để làm việc.");
+            }
+            catch (Exception ex) { Log.Error($"Không tạo được local {local}", ex); }
+            e.Cancel();
+            return;
+        }
+        e.Cancel();
+        app.Dispatcher.InvokeAsync(ui =>
+        {
+            try
+            {
+                KeepOldLocal(local);
+                var centralModel = ModelPathUtils.ConvertUserVisiblePathToModelPath(central);
+                var localModel = ModelPathUtils.ConvertUserVisiblePathToModelPath(local);
+                WorksharingUtils.CreateNewLocal(centralModel, localModel);
+                var options = new OpenOptions();
+                options.SetOpenWorksetsConfiguration(new WorksetConfiguration(WorksetConfigurationOption.OpenAllWorksets));
+                ui.OpenAndActivateDocument(localModel, options, false);
+                Log.Info($"Đã tạo và mở local {local}");
+                return local;
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"Không tạo/mở được local {local} từ {central}", ex);
+                Autodesk.Revit.UI.TaskDialog.Show("InnoPro - mở file central",
+                    $"File bạn chọn là file central, mở qua đường khác với đường central ghi trong file:\n{opened}\n\n" +
+                    $"Không tự tạo được local ({ex.Message}).\nHãy mở bằng đường:\n{central}\nvà tick Create New Local.");
+                return "";
+            }
+        }, CancellationToken.None);
     }
 
     // ---------- hỏi mật khẩu, kết nối, lưu ----------
