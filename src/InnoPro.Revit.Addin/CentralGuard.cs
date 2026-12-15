@@ -24,6 +24,8 @@ internal static class CentralGuard
 {
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(8);
     private static readonly HashSet<string> Declined = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> Created = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, DateTime> LastRedirect = new(StringComparer.OrdinalIgnoreCase);
 
     public static bool Enabled => Environment.GetEnvironmentVariable("VN_REVIT_MCP_CENTRAL_GUARD") != "0";
 
@@ -39,7 +41,13 @@ internal static class CentralGuard
             if (!info.IsWorkshared) return;
             // Mở CHÍNH file central qua đường khác đường ghi trong file (P: nối theo IP, \\IP\...): Revit không nhận ra là central,
             // khoá ô Create New Local và mở như một local lạ → làm thẳng trên file central (sự cố KCI NG 14/12/2026).
-            if (info.IsCentral && !string.IsNullOrWhiteSpace(info.CentralPath) && !SamePath(path, info.CentralPath))
+            // 0.9.4: CHỈ khi file mở nằm trên ổ mạng (local luôn ở ổ máy). File local vừa tạo (Revit hay add-in tạo) chưa mở lần nào
+            // vẫn báo IsCentral → 0.9.3 bắt nhầm và tạo local lặp mỗi 10 giây (sự cố 15/12 08:50). Thêm chặn: không bao giờ chuyển
+            // file do chính bộ này tạo, mỗi central tối đa một lần trong 5 phút.
+            if (info.IsCentral && !info.IsLocal && !string.IsNullOrWhiteSpace(info.CentralPath) && !SamePath(path, info.CentralPath)
+                && ToUnc(path).StartsWith(@"\\", StringComparison.Ordinal)
+                && !Created.Contains(path)
+                && !(LastRedirect.TryGetValue(info.CentralPath, out var at) && DateTime.UtcNow - at < TimeSpan.FromMinutes(5)))
             {
                 if (!Reachable(info.CentralPath)) TryCredentials(info.CentralPath);
                 if (Reachable(info.CentralPath) && SameFile(path, info.CentralPath))
@@ -137,6 +145,8 @@ internal static class CentralGuard
         var user = (sender as Autodesk.Revit.ApplicationServices.Application)?.Username ?? Environment.UserName;
         var local = LocalPathFor(central, user);
         Log.Info($"Mở central qua đường khác: {opened} ≠ {central} → huỷ, tạo local {local} từ {central} rồi mở");
+        Created.Add(local);
+        LastRedirect[central] = DateTime.UtcNow;
         // Revit được mở kèm chính file này (nhấp đúp trong Explorer): huỷ mở có thể làm Revit thoát (thử 10/12) → tạo local ngay
         // trong sự kiện (đã chạy được ở 0.9.2), báo đường local, rồi huỷ.
         if (Environment.GetCommandLineArgs().Skip(1).Any(a => SamePath(a.Trim('"'), opened)))

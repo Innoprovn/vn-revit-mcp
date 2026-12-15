@@ -17,3 +17,5 @@ Cùng file được xác nhận bằng cỡ file và giờ sửa. Nếu máy ch�
 Revit được mở kèm file (nhấp đúp file central trong Explorer): add-in tạo local và báo đường file local để mở.
 
 Tắt: biến môi trường `VN_REVIT_MCP_CENTRAL_GUARD=0`.
+
+> **Đã rút 15/12/2026 08:55:** bản này tạo local lặp mỗi 10 giây khi mở một file local vừa tạo (file local mới chưa mở lần nào vẫn báo là central). Thay bằng 0.9.4.
